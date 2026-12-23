@@ -7,9 +7,15 @@ export const REMOTE = meta('hu-remote') !== undefined;
 /** 画面の版。代表のアプリと違うときに知らせるために使う */
 export const BUILD = meta('hu-build');
 
+// オーナー用のURLには、# の最後に「!鍵」が付く。アドレス欄から写して送られないよう、読んだらすぐに消す
+const [place, ownerKey] = location.hash.slice(1).split('!');
+/** このURLで渡されたオーナーの鍵。なければ undefined */
+export const OWNER_KEY = ownerKey || undefined;
+if (ownerKey !== undefined) history.replaceState(null, '', location.pathname + location.search + (place && `#${place}`));
+
 function target() {
   if (!REMOTE) return location.origin;
-  const name = location.hash.slice(1);
+  const name = place;
   if (/^[a-z0-9]+([.-][a-z0-9]+)*$/.test(name)) // 「名前.z1」の形もある
     return `https://${name}.trycloudflare.com`;
   if (location.hostname === 'localhost' && /^localhost:\d+$/.test(name)) return `http://${name}`; // 公開前の試験用

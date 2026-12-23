@@ -4,7 +4,7 @@ import { play, soundsFor, checkAlert, CARD_STEP, PAY_DELAY } from './sound.js';
 import { isDonkSpot, potAtStreet, sizePercent } from './sizing.js';
 import { initShortcuts, markActive } from './shortcuts.js';
 import { saveSession } from './export.js';
-import { SERVER, REMOTE, BUILD } from './remote.js';
+import { SERVER, REMOTE, BUILD, OWNER_KEY } from './remote.js';
 
 document.body.insertAdjacentHTML('afterbegin', DEFS_SVG); // カード素材の色の定義
 
@@ -60,6 +60,7 @@ function token() {
   // 固定URLの画面では、つなぐ相手（代表のPC）が変わるたびに作り直す
   if (REMOTE && localStorage.getItem(key('server')) !== SERVER) {
     localStorage.removeItem(key('token'));
+    localStorage.removeItem(key('owner'));
     localStorage.setItem(key('server'), SERVER);
     sessionStorage.removeItem(key('watching'));
   }
@@ -69,6 +70,12 @@ function token() {
     localStorage.setItem(key('token'), t);
   }
   return t;
+}
+
+/** オーナーの鍵。一度受け取れば、同じブラウザでは鍵のないURLから開いてもオーナーになる */
+function ownerKey() {
+  if (OWNER_KEY) localStorage.setItem(key('owner'), OWNER_KEY);
+  return localStorage.getItem(key('owner')) ?? undefined;
 }
 
 let ws;
@@ -82,7 +89,7 @@ const send = (m) => {
 function connect() {
   ws = new WebSocket(SERVER.replace(/^http/, 'ws'));
   ws.onopen = () => {
-    send({ t: 'hello', token: token() });
+    send({ t: 'hello', token: token(), owner: ownerKey() }); // token() が先（つなぐ相手が変わると古い鍵を消す）
     for (const box of document.querySelectorAll('.donk')) send(box.pending); // 再接続後も確認を続ける
     const watching = sessionStorage.getItem(key('watching'));
     if (watching) send({ t: 'spectate', name: watching });
@@ -138,12 +145,15 @@ function onState(m) {
   BB = m.bb;
   receivedAt = performance.now();
   document.body.classList.remove('offline', 'never');
-  if (m.you.role === 'spectator') sessionStorage.setItem(key('watching'), m.you.name);
-  else if (m.you.role === 'player') sessionStorage.removeItem(key('watching'));
+  // 観戦中と許可待ちの人は、つなぎ直したときに自動で入り直す
+  if (m.you.role === 'spectator' || m.you.waiting) sessionStorage.setItem(key('watching'), m.you.name);
+  else sessionStorage.removeItem(key('watching'));
 
   for (const [name, delay] of soundsFor(prev, m)) play(name, delay);
 
   renderBar();
+  renderWatchers();
+  renderRequests();
   const main = $('#main');
   const onTable = m.tables && m.you.role;
   const mode = onTable ? 'tables' : m.you.role ? 'room' : 'entry';
@@ -170,7 +180,9 @@ const inPlay = () => S.phase === 'running' || S.phase === 'paused';
 function renderBar() {
   const { you, phase, dev } = S;
   const b = (act, label, cls = '') => `<button data-act="${act}" class="${cls}">${label}</button>`;
-  const parts = ['<strong class="brand">HU Poker</strong>', `<span class="dim">${trim(S.sb / 100)} / ${trim(S.bb / 100)}</span>`];
+  const parts = ['<strong class="brand">HU Poker</strong>',
+    `<button id="eye" title="観戦者を見る" aria-label="観戦者 ${S.spectators.length}人" aria-expanded="${watchersOpen}">${EYE}${S.spectators.length}</button>`,
+    `<span class="dim">${trim(S.sb / 100)} / ${trim(S.bb / 100)}</span>`];
   if (S.clock && inPlay()) {
     parts.push(`${S.practice ? '<span class="tag practice-tag">練習</span>' : ''}<span id="clock"></span>${S.clock.last ? '<span class="tag warn">LAST HAND</span>' : ''}`);
     parts.push(phase === 'paused' ? b('resume', '▶ 再開', 'go') : b('pause', '❚❚ 一時停止'));
@@ -187,12 +199,41 @@ function renderBar() {
       if (S.seats.some((s) => s?.bot)) parts.push(b('removeBots', 'Botを外す'));
     }
   }
-  if (S.spectators.length) parts.push(`<span class="dim" title="${esc(S.spectators.join(', '))}">観戦 ${S.spectators.length}</span>`);
   if (you.role === 'spectator' || !inPlay()) parts.push(b('history', '履歴'));
   if (you.role) parts.push(`<span class="dim">${esc(you.name)}${you.role === 'spectator' ? '（観戦）' : ''}</span>`);
   if (you.role && !(you.role === 'player' && inPlay())) parts.push(b('leave', '退出'));
   paint($('#bar'), parts.join(''));
 }
+
+// ---- 観戦者の一覧と、観戦の許可 ----
+const EYE = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+let watchersOpen = false;
+function renderWatchers() {
+  const el = $('#watchers');
+  el.hidden = !watchersOpen;
+  paint(el, `<h2>観戦者（${S.spectators.length}人）</h2>${S.spectators.length
+    ? `<ul>${S.spectators.map((n) => `<li>${esc(n)}${S.you.role === 'spectator' && n === S.you.name ? '<span class="dim">（自分）</span>' : ''}</li>`).join('')}</ul>`
+    : '<p class="dim">まだいません</p>'}`);
+}
+function openWatchers(open) {
+  if (!S || watchersOpen === open) return;
+  watchersOpen = open;
+  renderBar();
+  renderWatchers();
+}
+const MAX_REQUESTS = 3; // 一度に並べる数
+let requestsAt = 0; // 一覧が変わった時刻
+/** 許可できる人にだけ届く。誰に見せるかはサーバーが決める */
+function renderRequests() {
+  const list = S.requests ?? [];
+  $('#requests').hidden = !list.length;
+  const changed = paint($('#requests'), `<h2>観戦の許可</h2>${list.slice(0, MAX_REQUESTS).map((r) => `<div><b>${esc(r.name)}</b>
+    <span><button data-admit="${r.id}" class="go">許可</button><button data-refuse="${r.id}">断る</button></span></div>`).join('')}
+    ${list.length > MAX_REQUESTS ? `<p class="dim">ほか ${list.length - MAX_REQUESTS} 人</p>` : ''}`);
+  if (changed) requestsAt = performance.now();
+}
+const waitingHtml = () => `<div class="waiting"><b>観戦の許可を待っています…</b><p class="dim">${S.you.answerable
+  ? 'オーナーか観戦者が許可すると入れます' : '許可できる人（オーナーか観戦者）が、まだつながっていません'}</p></div>`;
 
 function buildEntry(main) {
   main.innerHTML = `<section class="panel">
@@ -208,10 +249,13 @@ const seatsHtml = () => `<div class="seats">${S.seats.map((s, i) => `<div class=
 
 function renderEntry() {
   const full = !S.seats.includes(null);
-  paint($('#entry'), `${seatsHtml()}
+  $('#name').disabled = S.you.waiting;
+  if (S.you.waiting) return paint($('#entry'), `${seatsHtml()}${waitingHtml()}<button data-act="leave">取り消す</button>`);
+  return paint($('#entry'), `${seatsHtml()}
     <div class="row"><button data-act="seat" class="go big" ${full || inPlay() ? 'disabled' : ''}>プレイヤーとして着席</button>
     <button data-act="spectate" class="big">観戦する</button></div>
-    ${inPlay() ? '<p class="dim">対戦中です。観戦のみ可能です。</p>' : ''}`);
+    ${inPlay() ? '<p class="dim">対戦中です。観戦のみ可能です。</p>' : ''}
+    <p class="dim">${inPlay() && S.openToAll ? '練習中は、自由に観戦できます' : '観戦するには、オーナーか観戦者の許可が必要です'}</p>`);
 }
 
 /** 練習モード（5分）。着席者全員が了承すると始まる */
@@ -227,6 +271,7 @@ function practiceHtml() {
 function startHtml() {
   const ready = S.seats.every((s) => s?.online);
   const can = S.you.role === 'spectator' || S.dev;
+  if (S.you.waiting) return waitingHtml(); // 練習を自由に観戦していた人
   if (!ready) return '<p>対戦相手の着席を待っています…</p>';
   return can
     ? `<button data-act="start" class="go big">対戦を開始（30分）</button>${S.you.role === 'player' ? '<p class="dim">開発モードのためプレイヤーも開始できます</p>' : ''}`
@@ -701,7 +746,12 @@ document.addEventListener('click', (e) => {
     box.remove();
     if (d.donk === 'yes') act(id, 'raise', box.amount);
     else send({ ...box.pending, amount: null });
-  } else if (d.session) send({ t: 'session', id: d.session });
+  } else if (d.admit || d.refuse) {
+    // 一覧が詰まった直後の連打で、次の人にまで答えてしまうのを防ぐ
+    if (performance.now() - requestsAt > 400) send({ t: 'admit', id: Number(d.admit ?? d.refuse), ok: !!d.admit });
+  }
+  else if (el.id === 'eye') openWatchers(!watchersOpen);
+  else if (d.session) send({ t: 'session', id: d.session });
   else if (d.download) {
     downloading = d.download;
     send({ t: 'session', id: d.download });
@@ -743,7 +793,8 @@ function openMenu(open) {
 $('#menubtn').addEventListener('click', () => openMenu($('#menupop').hidden));
 $('#keybtn').addEventListener('click', () => openMenu(false)); // キーコンフィグの画面は shortcuts.js が開く
 document.addEventListener('pointerdown', (e) => { if (!$('#menu').contains(e.target)) openMenu(false); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openMenu(false); });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#watchers, #eye')) openWatchers(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { openMenu(false); openWatchers(false); } });
 
 initShortcuts({
   playing: () => !!S && S.you.role === 'player' && inPlay(),

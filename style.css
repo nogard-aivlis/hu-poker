@@ -40,6 +40,16 @@ em { color: #fca5a5; font-style: normal; font-size: 14px; }
 .tag.warn { background: #f59e0b; } .tag.dev { background: #a78bfa; }
 
 #bar { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 68px 0 16px; background: #0008; flex: none; white-space: nowrap; }
+#eye { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; } #eye[aria-expanded=true] { background: #dbe4f0; color: #0b1220; }
+#watchers, #requests { position: fixed; top: 52px; z-index: 14; background: var(--panel); border: 1px solid #44536d; border-radius: 10px; box-shadow: 0 8px 24px #000a; }
+#watchers { left: 100px; min-width: 190px; padding: 14px 18px; } #watchers p { margin: 8px 0 0; }
+#watchers ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 300px; overflow-y: auto; } #watchers li { padding: 3px 0; }
+/* 許可の窓: 対戦中のカードや名前に重ならないよう、2つのテーブルの上側のすき間に置く */
+#requests { left: calc(50% - 138px); width: 172px; padding: 10px; border-color: #facc15; text-align: center; }
+#requests:has(~ #main:not([data-mode=tables])) { left: calc(50% - 86px); }
+#requests h2 { font-size: 14px; color: #facc15; } #requests > div { margin-top: 6px; } #requests b { display: block; } #requests p { margin: 6px 0 0; font-size: 14px; }
+#requests span { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.waiting { margin: 16px 0; } .waiting p { margin: 6px 0 0; } #entry > .dim { margin: 12px 0 0; font-size: 14px; }
 #menu { position: fixed; top: 6px; right: 12px; z-index: 15; }
 #menubtn { width: 44px; height: 36px; padding: 0; display: grid; place-items: center; }
 #menupop { position: absolute; right: 0; top: 44px; padding: 14px 18px 18px; background: var(--panel); border: 1px solid #44536d; border-radius: 10px; box-shadow: 0 8px 24px #000a; white-space: nowrap; }
