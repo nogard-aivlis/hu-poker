@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="hu-remote" content="1">
+<meta name="hu-build" content="87b7e0e93495">
+<meta name="viewport" content="width=device-width">
+<title>HU Poker</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar"></header>
+<div id="menu"><button id="menubtn" title="設定" aria-label="設定" aria-expanded="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <div id="menupop" role="dialog" aria-label="設定" hidden>
+    <h2>設定</h2>
+    <div class="mrow"><b>刻み幅</b><div id="steps" role="group" aria-label="ベット額の刻み幅（bb）"></div><span class="dim">bb</span></div>
+    <div class="mrow"><b>音量</b><div id="sound"></div></div>
+    <div class="mrow"><b>キーコンフィグ</b><button id="keybtn">変更する</button></div>
+  </div></div>
+<main id="main"></main>
+<div id="history" hidden></div>
+<div id="keys" hidden></div>
+<div id="toast" role="alert"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
