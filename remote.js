@@ -10,7 +10,8 @@ export const BUILD = meta('hu-build');
 function target() {
   if (!REMOTE) return location.origin;
   const name = location.hash.slice(1);
-  if (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return `https://${name}.trycloudflare.com`;
+  if (/^[a-z0-9]+([.-][a-z0-9]+)*$/.test(name)) // 「名前.z1」の形もある
+    return `https://${name}.trycloudflare.com`;
   if (location.hostname === 'localhost' && /^localhost:\d+$/.test(name)) return `http://${name}`; // 公開前の試験用
   return null;
 }
