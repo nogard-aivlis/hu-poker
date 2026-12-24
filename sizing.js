@@ -27,6 +27,14 @@ export function sizePercent(actions, i) {
 }
 
 /**
+ * ポットの percent ％分をレイズするときの合計額（sizePercent の逆算）。
+ * pot は今のポット総額（相手のベットを含む）、current は相手のベット額、toCall はコールに必要な額。
+ */
+export function raiseTo(percent, { pot, current, toCall }) {
+  return current + Math.round(((pot + toCall) * percent) / 100);
+}
+
+/**
  * これからBetするとドンクベットになるか。
  * 前のストリートで最後にBet/Raiseした相手に対し、このストリートの最初のアクションでBetする場合。
  * 前のストリートが両者チェックなら該当しない。

@@ -1,8 +1,8 @@
 import { cardSVG, backSVG, emptyCardSVG, DEFS_SVG } from './cards.js';
 import { coinsFor, coinsHtml } from './chips.js';
 import { play, soundsFor, checkAlert, CARD_STEP, PAY_DELAY } from './sound.js';
-import { isDonkSpot, potAtStreet, sizePercent } from './sizing.js';
-import { initShortcuts, markActive } from './shortcuts.js';
+import { isDonkSpot, potAtStreet, raiseTo, sizePercent } from './sizing.js';
+import { initShortcuts, markActive, keyLabel } from './shortcuts.js';
 import { saveSession } from './export.js';
 import { SERVER, REMOTE, BUILD, OWNER_KEY } from './remote.js';
 
@@ -185,7 +185,8 @@ function renderBar() {
     `<span class="dim">${trim(S.sb / 100)} / ${trim(S.bb / 100)}</span>`];
   if (S.clock && inPlay()) {
     parts.push(`${S.practice ? '<span class="tag practice-tag">練習</span>' : ''}<span id="clock"></span>${S.clock.last ? '<span class="tag warn">LAST HAND</span>' : ''}`);
-    parts.push(phase === 'paused' ? b('resume', '▶ 再開', 'go') : b('pause', '❚❚ 一時停止'));
+    const k = you.role === 'player' ? kbd(keyLabel('pause')) : '';
+    parts.push(phase === 'paused' ? b('resume', `▶ 再開${k}`, 'go') : b('pause', `❚❚ 一時停止${k}`));
   }
   if (S.totals && you.role === 'spectator' && S.names) {
     parts.push(`<span class="totals">${S.names.map((n, i) => `${esc(n)} ${signed(S.totals[i])}`).join('　')}</span>`);
@@ -281,17 +282,19 @@ const roomHtml = () => `<h1>待機中</h1>${seatsHtml()}${startHtml()}${practice
 
 // ---- テーブル ----
 const sent = new Map(); // 面ごとの送信済みの場面。連打で二重に送らない
-const draft = {}; // 面ごとの入力中のベット額 {key, amount}
+const draft = {}; // 面ごとの入力中のベット額 {key, amount, open: 額の入力欄を開いているか, at: 開閉した時刻}
+/** ボタンの隅に出すショートカットキー */
+const kbd = (label) => (label ? `<kbd>${esc(label)}</kbd>` : '');
 
 function buildTables(main) {
   main.innerHTML = `<div class="tables">${S.tables.map((t) => `<section class="table" data-t="${t.id}">
     <div class="felt"><div class="oval"></div><div class="no"></div>
-      <div class="seat top"><div class="nm"></div><div class="hole"></div><div class="plate"></div></div>
+      <div class="seat top"><div class="nm"></div><div class="hole"></div><div class="plate"></div><span class="dealer btn" hidden>D</span></div>
       <div class="spot top"></div>
       <div class="center"><div class="pot"></div>
         <div class="board"></div><div class="rls"></div></div>
       <div class="spot bottom"></div>
-      <div class="seat bottom"><div class="nm"></div><div class="hole"></div><div class="plate"></div></div></div>
+      <div class="seat bottom"><div class="nm"></div><div class="hole"></div><div class="plate"></div><span class="dealer btn" hidden>D</span></div></div>
     ${S.you.role === 'player' ? '<div class="controls"></div>' : ''}
     <div class="log"></div></section>`).join('')}</div><div id="overlay"></div>`;
 }
@@ -318,8 +321,6 @@ function renderTables() {
   markActive();
   tickTimers();
 }
-
-const ACTION = { sb: 'SB', bb: 'BB', fold: 'Fold', check: 'Check', call: 'Call', bet: 'Bet', raise: 'Raise' };
 
 const bottomSeat = () => (S.you.role === 'player' ? S.you.seat : 0);
 
@@ -376,7 +377,7 @@ function renderFelt(t, el) {
   // 今のストリートのベットは含めない（コールされて次へ進むとポットに入る）
   const collected = r ? r.pot : t.pot - t.bets[0] - t.bets[1];
   paint($('.pot', el), `<span class="potcoins">${coinsHtml(coinsFor(collected, BB))}</span>
-    <span class="pl">Pot</span><b>${bb(collected)}</b>`);
+    <div class="potbox"><span class="pl">Pot</span><b>${trim(collected / BB)}<small>bb</small></b></div>`);
   for (const pos of ['top', 'bottom']) {
     const s = pos === 'bottom' ? bottomSeat() : 1 - bottomSeat();
     const seat = $(`.seat.${pos}`, el);
@@ -392,6 +393,7 @@ function renderFelt(t, el) {
     hole.faceDown = t.holes[s] ? null : t.handNo;
     paint(hole, (t.holes[s] || [null, null]).map((c) => card(c, made.has(c))).join(''));
     if (opened) for (const c of hole.children) c.animate([{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 280, easing: 'ease-out' });
+    $('.dealer', seat).hidden = t.button !== s;
     const info = S.seats[s];
     paint($('.nm', seat), `<span>${esc(S.names[s])}${info && !info.online ? ' <em>切断中</em>' : ''}</span>`);
     paint($('.plate', seat), `<span class="tag">${t.button === s ? 'SB' : 'BB'}</span><div class="stk">${bb(t.stacks[s])}</div>
@@ -426,22 +428,22 @@ function payCoins(el, r) {
   });
 }
 
-/** 席の前（テーブル上）に置くもの: ディーラーボタン、コインと額、アクション */
+/** 席の前（テーブル上）に置くもの: コインとベット額（黄色の丸枠）、チェック（白の丸枠）、オールイン。フォールドは札が飛ぶ演出だけ */
 function spotHtml(t, s) {
   const r = t.result;
-  const d = `<span class="dcell">${t.button === s ? '<span class="btn">D</span>' : ''}</span>`;
   if (r) {
-    return `${d}<span class="mid"><span class="net">${signed(r.net[s])}${r.handNames ? ` <small>${r.mucked === s ? 'Muck ' : ''}${r.handNames[s] || ''}</small>` : ''}</span></span><span class="acell"></span>`;
+    return `<span class="mid"><span class="net">${signed(r.net[s])}${r.handNames ? ` <small>${r.mucked === s ? 'Muck ' : ''}${r.handNames[s] || ''}</small>` : ''}</span></span><span class="acell"></span>`;
   }
   const bet = t.bets[s];
   const last = t.actions.findLast((a) => a.seat === s);
   if (t.shown.includes(true)) {
     // 手札を開いてから結果が出るまで（オールイン後にボードを開いている間も）
-    return `${d}<span class="mid">${t.shown[s] ? '<span class="bubble">Show</span>' : ''}</span><span class="acell"></span>`;
+    return `<span class="mid">${t.shown[s] ? '<span class="bubble">Show</span>' : ''}</span><span class="acell"></span>`;
   }
-  const show = last && last.street === t.street && t.toAct !== s && !['sb', 'bb'].includes(last.type);
-  return `${d}<span class="mid">${bet ? `${coinsHtml(coinsFor(bet, BB))}<b class="amount">${bb(bet)}</b>` : ''}</span>
-    <span class="acell">${show ? `<span class="bubble ${last.type}">${last.allin ? 'All-in' : ACTION[last.type]}</span>` : ''}</span>`;
+  const now = last?.street === t.street && t.toAct !== s; // このストリートで済ませたアクション
+  return `<span class="mid">${bet ? `${coinsHtml(coinsFor(bet, BB))}<b class="amount">${trim(bet / BB)}<small>bb</small></b>`
+    : now && last.type === 'check' ? '<b class="checked">check</b>' : ''}</span>
+    <span class="acell">${now && last.allin ? '<span class="bubble allin">All-in</span>' : ''}</span>`;
 }
 
 /** アクションの文言（「bet 6.6 (33%)」など）。単位のbbはPotにだけ付ける。％はフロップ以降だけ */
@@ -480,13 +482,14 @@ function detailLogHtml(actions, boards, names, me) {
 }
 
 function presets(t) {
-  const { legal: l, street, pot, bets } = t;
+  const { legal: l, street, pot } = t;
   const opened = l.current > (street === 0 ? BB : 0);
   let list;
   if (opened) list = [2, 2.5, 3, 4].map((x) => [`${x}x`, Math.round(l.current * x)]);
   else if (street === 0) list = [2, 2.5, 3, 4, 5].map((x) => [`${x}bb`, x * BB]);
   else list = [25, 33, 50, 67, 75, 100, 150].map((p) => [`${p}%`, Math.round((pot * p) / 100)]);
-  if (opened) list.push(['Pot', l.current + pot + l.current - bets[S.you.seat]]);
+  const potRaise = street === 0 ? [['Pot', 100]] : [['50%', 50], ['100%', 100]]; // ポットに対する％
+  if (opened) list.push(...potRaise.map(([n, p]) => [n, raiseTo(p, { pot, current: l.current, toCall: l.toCall })]));
   return [...list.filter(([, v]) => v >= l.min && v < l.max), ['Max', l.max]];
 }
 
@@ -516,30 +519,48 @@ function renderControls(t, el) {
   const k = `${t.handNo}:${t.seq}`;
   if (!l) {
     delete draft[t.id];
+    el.classList.remove('open');
     return paint(el, '<div class="idle"></div>');
   }
   if (draft[t.id]?.key !== k) {
-    draft[t.id] = { key: k, amount: defaultSize(t) };
+    draft[t.id] = { key: k, amount: defaultSize(t), open: false, at: 0 };
   }
-  const verb = l.current === 0 ? 'Bet' : 'Raise';
-  const sizing = l.canRaise ? `<div class="sizes">${presets(t).map(([n, v]) => `<button data-size="${v}">${n}</button>`).join('')}
-      <span class="grow"></span>
-      <button data-nudge="-1" aria-label="ベット額を減らす">−</button>
-      <label class="amtbox"><input class="amt" inputmode="decimal" aria-label="ベット額（bb）"><span>bb</span></label>
-      <button data-nudge="1" aria-label="ベット額を増やす">＋</button></div>
-    <input class="slide" type="range" min="${l.min}" max="${l.max}" step="1" aria-label="ベット額">` : '<div class="sizes"></div><div class="slide"></div>';
-  paint(el, `<!--${k}-->${sizing}<div class="main3">
-    <button class="fold" data-do="fold" ${l.canCheck ? 'disabled' : ''}>Fold</button>
-    ${l.canCheck ? '<button class="callb" data-do="check">Check</button>' : `<button class="callb" data-do="call">Call<span>${bb(l.toCall)}</span></button>`}
-    <button class="raiseb" data-do="raise" data-verb="${verb}" ${l.canRaise ? '' : 'disabled'}>${verb}</button></div>`);
+  const verb = l.current === 0 ? 'BET' : 'RAISE';
+  const main = (cls, attr, label, on, key) => `<button class="${cls}" ${attr} ${on ? '' : 'disabled'}>${label}${on ? kbd(keyLabel(key)) : ''}</button>`;
+  paint(el, `<!--${k}--><div class="turn">YOUR TURN</div><div class="main4">
+    ${main(l.canCheck ? '' : 'callb', 'data-do="call"', l.canCheck ? 'CALL' : `CALL ${bb(l.toCall)}`, !l.canCheck, 'call')}
+    ${main('raiseb', 'data-bet="open"', verb, l.canRaise, 'raise')}
+    ${main(l.canCheck ? 'callb' : '', 'data-do="check"', 'CHECK', l.canCheck, 'call')}
+    ${main('fold', 'data-do="fold"', 'FOLD', !l.canCheck, 'fold')}</div>
+    ${l.canRaise ? `<div class="betbox">
+      <div class="sizes"><label class="amtbox"><input class="amt" inputmode="decimal" aria-label="ベット額（bb）"><span>bb</span></label>
+        ${presets(t).map(([n, v], i) => `<button data-size="${v}">${n}${kbd(keyLabel(`size${i + 1}`))}</button>`).join('')}</div>
+      <div class="adjust"><button data-nudge="-1" aria-label="ベット額を減らす">−</button>
+        <input class="slide" type="range" min="${l.min}" max="${l.max}" step="1" aria-label="ベット額">
+        <button data-nudge="1" aria-label="ベット額を増やす">＋</button></div>
+      <button class="back" data-bet="close">BACK${kbd('Esc')}</button>
+      <button class="confirm" data-do="raise" data-verb="${verb}"></button></div>` : ''}`);
+  el.classList.toggle('open', draft[t.id].open);
   showDraft(t.id, true);
+}
+
+const GUARD_MS = 250; // 開閉の直後は、ダブルクリックで下から現れたボタンが押されないようにする
+/** ベット額の入力欄を開く・閉じる */
+function openBet(id, open) {
+  if (!draft[id] || draft[id].open === open) return;
+  Object.assign(draft[id], { open, at: performance.now() });
+  document.activeElement?.blur();
+  const el = $(`.table[data-t="${id}"] .controls`);
+  el.classList.toggle('open', open);
+  el.classList.add('guard');
+  setTimeout(() => el.classList.remove('guard'), GUARD_MS);
 }
 
 /** 入力中の額をスライダー・入力欄・ボタンに反映。額が範囲外ならボタンを押せなくする。 */
 function showDraft(id, writeInput) {
   const l = S.tables[id].legal;
   const el = $(`.table[data-t="${id}"] .controls`);
-  const btn = $('.raiseb', el);
+  const btn = $('.confirm', el);
   if (!l?.canRaise) return;
   const { amount } = draft[id];
   const ok = Number.isInteger(amount) && amount >= l.min && amount <= l.max;
@@ -552,8 +573,8 @@ function showDraft(id, writeInput) {
   $('[data-nudge="1"]', el).disabled = amount >= l.max;
   btn.disabled = !ok;
   btn.innerHTML = ok
-    ? `${amount === l.max ? 'All-in' : btn.dataset.verb}<span>${bb(amount)}</span>`
-    : `${btn.dataset.verb}<span>${bb(l.min)} 〜 ${bb(l.max)}</span>`;
+    ? `${amount === l.max ? 'ALL-IN' : btn.dataset.verb}<span>${bb(amount)}</span>${kbd(keyLabel('raise'))}`
+    : `${btn.dataset.verb}<span class="range">${bb(l.min)}〜${bb(l.max)}</span>`;
 }
 
 const setDraft = (el, amount, write) => {
@@ -726,7 +747,8 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('button, tr[data-hand]');
   if (!el) return;
   const d = el.dataset;
-  if (d.size) {
+  if (d.bet) openBet(Number(el.closest('.table').dataset.t), d.bet === 'open');
+  else if (d.size) {
     setDraft(el, Number(d.size), true);
     el.animate([{ background: '#fff', color: '#0b1220', boxShadow: '0 0 16px #fff' }, {}], { duration: 450, easing: 'ease-out' });
   }
@@ -736,6 +758,7 @@ document.addEventListener('click', (e) => {
   } else if (d.do) {
     const id = Number(el.closest('.table').dataset.t);
     const t = S.tables[id];
+    if (d.do === 'raise' && performance.now() - draft[id]?.at < GUARD_MS) return; // Enterの連打
     if (d.do === 'raise' && isDonkSpot(t.actions, S.you.seat, t.street)) askDonk(id, draft[id].amount);
     else act(id, d.do, draft[id]?.amount);
   } else if (d.donk) {
@@ -800,6 +823,11 @@ initShortcuts({
   playing: () => !!S && S.you.role === 'player' && inPlay(),
   paused: () => S.phase === 'paused',
   togglePause: () => send({ t: S.phase === 'paused' ? 'resume' : 'pause' }),
+  changed: () => {
+    if (!S) return;
+    renderBar();
+    if ($('#main').dataset.mode === 'tables') renderTables();
+  },
 });
 if (SERVER) {
   document.body.classList.add('never'); // 一度つながるまでは、案内の文を変える

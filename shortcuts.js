@@ -36,14 +36,19 @@ function load() {
   return keys;
 }
 let keys = load();
-const save = () => localStorage.setItem(KEY, JSON.stringify(keys));
+let env;
+const save = () => {
+  localStorage.setItem(KEY, JSON.stringify(keys));
+  env?.changed();
+};
+/** ボタンに出すキーの表示。未設定なら空 */
+export const keyLabel = (id) => keys[id]?.label ?? '';
 const findByCode = (code) => ITEMS.find(([id]) => keys[id]?.code === code)?.[0];
 
 // ---- 操作対象のテーブル ----
 // 原則はマウスが乗っている面。キーで切り替えた場合だけ、マウスが別の面や外へ動くまでそちらを優先する。
 let mouse = null; // {x, y}。ウィンドウの外なら null
 let picked = null; // {table, over}
-let env;
 
 function hovered() {
   if (!mouse) return null;
@@ -76,11 +81,11 @@ function run(id) {
   // ドンクベットの確認中は、Betのキーで確定、Escで取り消し。他のアクションは受け付けない
   const donk = controls.querySelector('.donk');
   if (donk) return id === 'raise' ? donk.querySelector('[data-donk=yes]').click() : undefined;
-  // 画面のボタンを押すのと同じ扱い。押せない場面（相手の番など）では何も起きない
+  // 画面のボタンを押すのと同じ扱い。押せない場面（相手の番など）や、画面に出ていないボタンでは何も起きない
   const target = id.startsWith('size')
     ? controls.querySelectorAll('[data-size]')[Number(id.slice(4)) - 1]
-    : controls.querySelector({ fold: '.fold', call: '.callb', raise: '.raiseb' }[id]);
-  return target?.click();
+    : controls.querySelector({ fold: '.fold', call: '.callb', raise: controls.classList.contains('open') ? '.confirm' : '.raiseb' }[id]);
+  return target?.getClientRects().length ? target.click() : undefined;
 }
 
 /** 額の入力欄では、数字や矢印など文字入力に使うキーを優先する。 */
@@ -94,7 +99,8 @@ function onKey(e) {
   if (!env.playing() || modalOpen() || isTyping(e)) return;
   if (e.code === 'Escape' && e.type === 'keydown') {
     const t = activeTable();
-    if (t !== null) document.querySelector(`.table[data-t="${t}"] [data-donk=no]`)?.click();
+    const el = t !== null && document.querySelector(`.table[data-t="${t}"] .controls`);
+    if (el) (el.querySelector('[data-donk=no]') ?? (el.classList.contains('open') ? el.querySelector('[data-bet=close]') : null))?.click();
   }
   const id = findByCode(e.code);
   if (!id) return;
@@ -189,7 +195,7 @@ box.addEventListener('click', (e) => {
   return render(d.key || d.clear);
 });
 
-/** env: playing() 自分がプレイヤーで対戦中か / paused() / togglePause() */
+/** env: playing() 自分がプレイヤーで対戦中か / paused() / togglePause() / changed() キーの設定が変わった */
 export function initShortcuts(e) {
   env = e;
   document.addEventListener('keydown', onKey, true);
