@@ -17,6 +17,10 @@ body.offline::after {
   content: "サーバーに再接続しています…"; white-space: pre-line; text-align: center; position: fixed; inset: 0; display: grid; place-items: center;
   background: #000a; font-size: 20px; z-index: 50;
 }
+body.offline.long::after {
+  background: #000d;
+  content: "サーバーに再接続しています…\A代表から新しいURLが届いたら、このブラウザでそちらを開いてください。同じ席に戻れます。";
+}
 body.offline.never::after {
   content: "まだつながりません。自動でつなぎ直しています…\A代表のアプリが動いているか、URLが最新のものか確かめてください。";
 }
@@ -205,6 +209,10 @@ kbd { font: 700 11px/1.35 "Segoe UI", sans-serif; padding: 0 4px; border-radius:
 
 #overlay:empty { display: none; }
 #overlay { position: absolute; inset: 0; display: grid; background: #000a; z-index: 10; }
+#overlay.counting { background: #0005; }
+.count { place-self: center; display: grid; justify-items: center; width: 230px; padding: 14px 0 20px; background: #000c; border-radius: 16px; }
+.count b { font-size: 96px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.gone { color: #ffd34d; }
 .final { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; } .final b { display: block; font-size: 20px; }
 
 /* 履歴 */

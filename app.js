@@ -4,7 +4,7 @@ import { play, soundsFor, checkAlert, CARD_STEP, PAY_DELAY } from './sound.js';
 import { isDonkSpot, potAtStreet, raiseTo, sizePercent } from './sizing.js';
 import { initShortcuts, markActive, keyLabel } from './shortcuts.js';
 import { saveSession } from './export.js';
-import { SERVER, REMOTE, BUILD, OWNER_KEY } from './remote.js';
+import { SERVER, SCOPE, REMOTE, BUILD, OWNER_KEY } from './remote.js';
 
 document.body.insertAdjacentHTML('afterbegin', DEFS_SVG); // カード素材の色の定義
 
@@ -57,11 +57,11 @@ const params = new URLSearchParams(location.search);
 const alt = params.get('u') ? `:${params.get('u')}` : '';
 const key = (k) => `hupoker:${k}${alt}`;
 function token() {
-  // 固定URLの画面では、つなぐ相手（代表のPC）が変わるたびに作り直す
-  if (REMOTE && localStorage.getItem(key('server')) !== SERVER) {
+  // 固定URLの画面では、代表のアプリが変わる（起動し直す）たびに作り直す
+  if (REMOTE && localStorage.getItem(key('server')) !== SCOPE) {
     localStorage.removeItem(key('token'));
     localStorage.removeItem(key('owner'));
-    localStorage.setItem(key('server'), SERVER);
+    localStorage.setItem(key('server'), SCOPE);
     sessionStorage.removeItem(key('watching'));
   }
   let t = localStorage.getItem(key('token'));
@@ -86,7 +86,10 @@ const send = (m) => {
   else toast('サーバーに接続していません');
 };
 
+const SILENT_MS = 15_000; // サーバーは5秒ごとに合図を送る。これだけ途絶えたら、切れたとみなしてつなぎ直す
+let heardAt = 0; // 最後に合図などが届いた時刻。合図を受けるまでは0
 function connect() {
+  heardAt = 0;
   ws = new WebSocket(SERVER.replace(/^http/, 'ws'));
   ws.onopen = () => {
     send({ t: 'hello', token: token(), owner: ownerKey() }); // token() が先（つなぐ相手が変わると古い鍵を消す）
@@ -96,6 +99,7 @@ function connect() {
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (heardAt || m.t === 'beat') heardAt = performance.now();
     if (m.t === 'state') onState(m);
     else if (m.t === 'build') showBuild(m.build);
     else if (m.t === 'error') {
@@ -108,11 +112,22 @@ function connect() {
       else showSession(m.session);
     }
   };
-  ws.onclose = () => {
-    document.body.classList.add('offline');
-    setTimeout(connect, 1000);
-  };
+  ws.onclose = lost;
 }
+let lostAt = 0; // つながらなくなった時刻
+function lost() {
+  lostAt ||= performance.now();
+  document.body.classList.add('offline');
+  document.body.classList.toggle('long', performance.now() - lostAt > 20_000); // 長引いたら、新しいURLの案内を出す
+  setTimeout(connect, 1000);
+}
+setInterval(() => {
+  if (!heardAt || performance.now() - heardAt < SILENT_MS) return;
+  heardAt = 0;
+  ws.onclose = ws.onmessage = null; // 回線が切れていると、閉じ終わるまで待たされるため
+  ws.close();
+  lost();
+}, 1000);
 
 /** 固定URLの画面が代表のアプリと違う版なら、代表のPCにある画面を直接開く方法を案内する */
 function showBuild(build) {
@@ -144,7 +159,8 @@ function onState(m) {
   S = m;
   BB = m.bb;
   receivedAt = performance.now();
-  document.body.classList.remove('offline', 'never');
+  lostAt = 0;
+  document.body.classList.remove('offline', 'never', 'long');
   // 観戦中と許可待ちの人は、つなぎ直したときに自動で入り直す
   if (m.you.role === 'spectator' || m.you.waiting) sessionStorage.setItem(key('watching'), m.you.name);
   else sessionStorage.removeItem(key('watching'));
@@ -175,6 +191,8 @@ function onState(m) {
 // 終わったハンド数の目安。変わったら閲覧中の履歴を取り直す
 const handSum = (s) => s?.tables?.reduce((n, t) => n + t.handNo * 2 + (t.result ? 1 : 0), 0);
 
+/** 再開のカウントダウン中か */
+const counting = () => typeof S.resumeIn === 'number';
 const inPlay = () => S.phase === 'running' || S.phase === 'paused';
 
 function renderBar() {
@@ -186,7 +204,9 @@ function renderBar() {
   if (S.clock && inPlay()) {
     parts.push(`${S.practice ? '<span class="tag practice-tag">練習</span>' : ''}<span id="clock"></span>${S.clock.last ? '<span class="tag warn">LAST HAND</span>' : ''}`);
     const k = you.role === 'player' ? kbd(keyLabel('pause')) : '';
-    parts.push(phase === 'paused' ? b('resume', `▶ 再開${k}`, 'go') : b('pause', `❚❚ 一時停止${k}`));
+    const gone = S.seats.some((s) => s && !s.online);
+    if (phase === 'paused' && gone) parts.push('<button disabled>▶ 再開</button>');
+    else parts.push(phase === 'paused' && !counting() ? b('resume', `▶ 再開${k}`, 'go') : b('pause', `❚❚ 一時停止${k}`));
   }
   if (S.totals && you.role === 'spectator' && S.names) {
     parts.push(`<span class="totals">${S.names.map((n, i) => `${esc(n)} ${signed(S.totals[i])}`).join('　')}</span>`);
@@ -310,9 +330,10 @@ function renderTables() {
     if (S.you.role === 'player') renderControls(t, $('.controls', el));
   }
   let o = '';
-  if (S.phase === 'paused') {
-    o = `<div class="panel"><h1>一時停止中</h1><p>${esc(S.pausedBy)} さんが停止しました</p><button data-act="resume" class="go big">▶ 再開</button></div>`;
-  } else if (S.phase === 'finished') {
+  $('#overlay').classList.toggle('counting', counting());
+  if (counting()) o = '<div class="count" role="status"><b></b><span>まもなく再開します</span></div>';
+  else if (S.phase === 'paused') o = pausedHtml();
+  else if (S.phase === 'finished') {
     o = `<div class="panel"><h1>${S.practice ? '練習終了' : 'セッション終了'}</h1>
       <div class="final">${S.names.map((n, i) => `<div>${esc(n)}<b>${signed(S.totals[i])}</b></div>`).join('')}</div>
       <button data-act="thisSession" class="big">このセッションを振り返る</button>${seatsHtml()}${startHtml()}${practiceHtml()}</div>`;
@@ -320,6 +341,17 @@ function renderTables() {
   paint($('#overlay'), o);
   markActive();
   tickTimers();
+}
+
+function pausedHtml() {
+  const why = {
+    offline: '接続が切れたため、自動で停止しました',
+    stall: '代表のPCが止まっていたため、自動で停止しました',
+  }[S.pauseCause] ?? `${esc(S.pausedBy)} さんが停止しました`;
+  const gone = S.seats.filter((s) => s && !s.online).map((s) => `${esc(s.name)} さん`);
+  return `<div class="panel"><h1>一時停止中</h1><p>${why}</p>${gone.length
+    ? `<p class="gone">${gone.join('と ')}が戻るのを待っています…</p><button class="big" disabled>▶ 再開</button>`
+    : `${S.pauseCause ? '<p class="plus">2人ともつながっています</p>' : ''}<button data-act="resume" class="go big">▶ 再開</button>`}</div>`;
 }
 
 const bottomSeat = () => (S.you.role === 'player' ? S.you.seat : 0);
@@ -594,11 +626,13 @@ document.addEventListener('input', (e) => {
 
 // 残り時間は、受信時の値から手元の時計で滑らかに減らして表示する
 function tickTimers() {
-  if (!S?.clock) return;
+  if (!S?.clock || lostAt) return; // 切断中は、残り時間が分からないので止めておく
   const gone = S.clock.running ? performance.now() - receivedAt : 0;
   const c = $('#clock');
   if (c) c.textContent = mmss(Math.max(0, S.clock.left - gone));
   if ($('#main').dataset.mode !== 'tables') return;
+  const count = $('#overlay .count b');
+  if (count) count.textContent = Math.max(1, Math.ceil((S.resumeIn - (performance.now() - receivedAt)) / 1000));
   S.tables.forEach((t, i) => {
     const tm = S.timers[i];
     if (!tm) return;
@@ -822,7 +856,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { openMenu
 initShortcuts({
   playing: () => !!S && S.you.role === 'player' && inPlay(),
   paused: () => S.phase === 'paused',
-  togglePause: () => send({ t: S.phase === 'paused' ? 'resume' : 'pause' }),
+  togglePause: () => send({ t: S.phase === 'paused' && !counting() ? 'resume' : 'pause' }),
   changed: () => {
     if (!S) return;
     renderBar();
