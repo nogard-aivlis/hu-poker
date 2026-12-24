@@ -213,6 +213,11 @@ kbd { font: 700 11px/1.35 "Segoe UI", sans-serif; padding: 0 4px; border-radius:
 .count { place-self: center; display: grid; justify-items: center; width: 230px; padding: 14px 0 20px; background: #000c; border-radius: 16px; }
 .count b { font-size: 96px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .gone { color: #ffd34d; }
+.endb { margin-top: 18px; font-size: 14px; background: transparent; border: 1px solid #64748b; color: #cbd5e1; }
+.stopb { background: #b91c1c; }
+.ag { display: grid; gap: 8px; margin: 18px 0; }
+.ag div { display: flex; justify-content: space-between; padding: 9px 14px; background: #0008; border-radius: 8px; }
+.agb { display: flex; gap: 12px; justify-content: center; }
 .final { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; } .final b { display: block; font-size: 20px; }
 
 /* 履歴 */

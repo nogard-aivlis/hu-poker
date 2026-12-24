@@ -205,7 +205,7 @@ function renderBar() {
     parts.push(`${S.practice ? '<span class="tag practice-tag">練習</span>' : ''}<span id="clock"></span>${S.clock.last ? '<span class="tag warn">LAST HAND</span>' : ''}`);
     const k = you.role === 'player' ? kbd(keyLabel('pause')) : '';
     const gone = S.seats.some((s) => s && !s.online);
-    if (phase === 'paused' && gone) parts.push('<button disabled>▶ 再開</button>');
+    if (phase === 'paused' && (gone || S.ending)) parts.push('<button disabled>▶ 再開</button>');
     else parts.push(phase === 'paused' && !counting() ? b('resume', `▶ 再開${k}`, 'go') : b('pause', `❚❚ 一時停止${k}`));
   }
   if (S.totals && you.role === 'spectator' && S.names) {
@@ -332,11 +332,11 @@ function renderTables() {
   let o = '';
   $('#overlay').classList.toggle('counting', counting());
   if (counting()) o = '<div class="count" role="status"><b></b><span>まもなく再開します</span></div>';
-  else if (S.phase === 'paused') o = pausedHtml();
+  else if (S.phase === 'paused') o = S.ending ? endingHtml(S.ending) : pausedHtml();
   else if (S.phase === 'finished') {
-    o = `<div class="panel"><h1>${S.practice ? '練習終了' : 'セッション終了'}</h1>
+    o = `<div class="panel"><h1>${S.practice ? '練習終了' : 'セッション終了'}</h1>${S.early ? `<p class="dim">残り ${mmss(S.clock.left)} で終了しました。途中のハンドは無効です</p>` : ''}
       <div class="final">${S.names.map((n, i) => `<div>${esc(n)}<b>${signed(S.totals[i])}</b></div>`).join('')}</div>
-      <button data-act="thisSession" class="big">このセッションを振り返る</button>${seatsHtml()}${startHtml()}${practiceHtml()}</div>`;
+      ${S.played ? '<button data-act="thisSession" class="big">このセッションを振り返る</button>' : ''}${seatsHtml()}${startHtml()}${practiceHtml()}</div>`;
   }
   paint($('#overlay'), o);
   markActive();
@@ -351,7 +351,21 @@ function pausedHtml() {
   const gone = S.seats.filter((s) => s && !s.online).map((s) => `${esc(s.name)} さん`);
   return `<div class="panel"><h1>一時停止中</h1><p>${why}</p>${gone.length
     ? `<p class="gone">${gone.join('と ')}が戻るのを待っています…</p><button class="big" disabled>▶ 再開</button>`
-    : `${S.pauseCause ? '<p class="plus">2人ともつながっています</p>' : ''}<button data-act="resume" class="go big">▶ 再開</button>`}</div>`;
+    : `${S.pauseCause ? '<p class="plus">2人ともつながっています</p>' : ''}<button data-act="resume" class="go big">▶ 再開</button>`}
+    <div><button data-act="propose" class="endb">ここで終了する…</button></div></div>`;
+}
+
+let endingId = null;
+let endingAt = 0; // 確認の窓が出た時刻
+/** 「ここで終了する」の確認。2人以上の同意で終わる */
+function endingHtml(e) {
+  if (endingId !== e.id) [endingId, endingAt] = [e.id, performance.now()];
+  const lead = e.alone ? '残っているのは自分だけです' : e.agreed ? 'ほかの人の同意を待っています' : `${esc(e.by)} さんが終了を提案しました`;
+  return `<div class="panel"><h1>ここで終了しますか？</h1><p>${lead}</p>
+    <div class="ag">${e.people.map((p) => `<div><span>${esc(p.name)}${p.spectator ? '（観戦）' : ''}${p.me ? '（自分）' : ''}</span>${p.agreed ? '<b class="plus">✓ 同意</b>' : '<span class="dim">未回答</span>'}</div>`).join('')}</div>
+    <div class="agb">${e.canAgree ? `<button data-agree="${e.id}" class="big stopb">${e.alone ? '終了する' : '終了に同意'}</button>` : ''}
+      <button data-decline="${e.id}" class="big">${e.agreed ? '提案を取り消す' : '続ける'}</button></div>
+    <p class="dim">${e.alone ? '' : 'あと1人が同意すると終了します（2人以上の同意）<br>'}途中のハンドは無効になり、収支に入りません</p></div>`;
 }
 
 const bottomSeat = () => (S.you.role === 'player' ? S.you.seat : 0);
@@ -700,7 +714,7 @@ function showSessions(list) {
   hist.id = null;
   histShell('プレイ履歴（対戦は過去5回分・練習は直近1回分）', list.length ? `<table class="grid"><thead><tr><th>日時</th><th>対戦</th><th>ハンド数</th><th>結果</th><th>レーキ</th><th>状態</th><th></th></tr></thead><tbody>
     ${list.map((s) => `<tr><td>${when(s.startedAt)}</td><td>${esc(s.names[0])} vs ${esc(s.names[1])}</td><td>${s.handCount}</td>
-      <td>${s.names.map((n, i) => `${esc(n)} ${signed(s.totals[i])}`).join('<br>')}</td><td>${bb(s.rake)}</td><td>${s.practice ? '練習・' : ''}${STATUS[s.status]}</td>
+      <td>${s.names.map((n, i) => `${esc(n)} ${signed(s.totals[i])}`).join('<br>')}</td><td>${bb(s.rake)}</td><td>${s.practice ? '練習・' : ''}${s.early ? '途中で終了' : STATUS[s.status]}</td>
       <td><button data-session="${esc(s.id)}">開く</button> ${downloadButton(s.id)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim pad">まだ履歴がありません</p>');
 }
 function showSession(s) {
@@ -803,6 +817,9 @@ document.addEventListener('click', (e) => {
     box.remove();
     if (d.donk === 'yes') act(id, 'raise', box.amount);
     else send({ ...box.pending, amount: null });
+  } else if (d.agree || d.decline) {
+    // 窓が出た直後の、別のボタンのつもりのクリックで答えてしまうのを防ぐ
+    if (performance.now() - endingAt > 400) send({ t: d.agree ? 'agree' : 'decline', id: Number(d.agree ?? d.decline) });
   } else if (d.admit || d.refuse) {
     // 一覧が詰まった直後の連打で、次の人にまで答えてしまうのを防ぐ
     if (performance.now() - requestsAt > 400) send({ t: 'admit', id: Number(d.admit ?? d.refuse), ok: !!d.admit });
@@ -856,7 +873,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { openMenu
 initShortcuts({
   playing: () => !!S && S.you.role === 'player' && inPlay(),
   paused: () => S.phase === 'paused',
-  togglePause: () => send({ t: S.phase === 'paused' && !counting() ? 'resume' : 'pause' }),
+  togglePause: () => S.ending || send({ t: S.phase === 'paused' && !counting() ? 'resume' : 'pause' }),
   changed: () => {
     if (!S) return;
     renderBar();
