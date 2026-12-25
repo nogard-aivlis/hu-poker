@@ -1,7 +1,7 @@
 import { cardSVG, backSVG, emptyCardSVG, DEFS_SVG } from './cards.js';
 import { coinsFor, coinsHtml } from './chips.js';
 import { play, soundsFor, checkAlert, CARD_STEP, PAY_DELAY } from './sound.js';
-import { isDonkSpot, potAtStreet, raiseTo, sizePercent } from './sizing.js';
+import { isDonkSpot, parseStep, potAtStreet, preflopRaise, raiseTo, sizePercent } from './sizing.js';
 import { initShortcuts, markActive, keyLabel } from './shortcuts.js';
 import { saveSession } from './export.js';
 import { SERVER, SCOPE, REMOTE, BUILD, OWNER_KEY } from './remote.js';
@@ -444,6 +444,7 @@ function renderFelt(t, el) {
     paint($('.nm', seat), `<span>${esc(S.names[s])}${info && !info.online ? ' <em>切断中</em>' : ''}</span>`);
     paint($('.plate', seat), `<span class="tag">${t.button === s ? 'SB' : 'BB'}</span><div class="stk">${bb(t.stacks[s])}</div>
       <div class="timer" data-seat="${s}">${t.toAct === s ? '<i></i><span></span>' : ''}</div>`);
+    $(`.spot.${pos}`, el).classList.toggle('less', t.toAct === s && t.bets[s] < t.bets[1 - s]); // 相手のベットを受けている側
     paint($(`.spot.${pos}`, el), spotHtml(t, s));
   }
   // 結果が出た瞬間に一度だけ、中央のコインを勝者へ渡す
@@ -529,19 +530,21 @@ function detailLogHtml(actions, boards, names, me) {
 
 function presets(t) {
   const { legal: l, street, pot } = t;
-  const opened = l.current > (street === 0 ? BB : 0);
+  if (street === 0) {
+    const v = preflopRaise(t.actions, l, BB);
+    return [[v === l.max ? 'All-in' : bb(v), v]];
+  }
+  const opened = l.current > 0;
   let list;
   if (opened) list = [2, 2.5, 3, 4].map((x) => [`${x}x`, Math.round(l.current * x)]);
-  else if (street === 0) list = [2, 2.5, 3, 4, 5].map((x) => [`${x}bb`, x * BB]);
   else list = [25, 33, 50, 67, 75, 100, 150].map((p) => [`${p}%`, Math.round((pot * p) / 100)]);
-  const potRaise = street === 0 ? [['Pot', 100]] : [['50%', 50], ['100%', 100]]; // ポットに対する％
-  if (opened) list.push(...potRaise.map(([n, p]) => [n, raiseTo(p, { pot, current: l.current, toCall: l.toCall })]));
+  // ポットに対する％
+  if (opened) list.push(...[50, 100].map((p) => [`${p}%`, raiseTo(p, { pot, current: l.current, toCall: l.toCall })]));
   return [...list.filter(([, v]) => v >= l.min && v < l.max), ['Max', l.max]];
 }
 
 // ＋−ボタンの刻み幅（bb）。両面共通で、このブラウザに保存する
-const STEPS = [0.01, 0.1, 1];
-let step = STEPS.includes(Number(localStorage.getItem(key('step')))) ? Number(localStorage.getItem(key('step'))) : 0.1;
+let step = parseStep(localStorage.getItem(key('step'))) ?? 1;
 
 /** 刻み幅ぶん増減した額。最低額と最大額で止める */
 function nudged({ amount }, l, dir) {
@@ -549,13 +552,13 @@ function nudged({ amount }, l, dir) {
   return Math.max(l.min, Math.min(l.max, from + dir * Math.round(step * BB)));
 }
 
-/** 手番が来たときの初期額。Maxは初期値にしない（誤ってオールインしないため）。 */
+/** 手番が来たときの初期額。フロップ以降は、Maxを初期値にしない（誤ってオールインしないため）。 */
 function defaultSize(t) {
   const { legal: l, street } = t;
   if (!l.canRaise) return l.min;
+  if (street === 0) return presets(t)[0][1];
   const list = presets(t).slice(0, -1);
   const pick = (name) => list.find(([n]) => n === name)?.[1];
-  if (street === 0 && l.current <= BB) return pick('2.5bb') ?? l.min;
   if (l.current === 0) return pick('33%') ?? list[0]?.[1] ?? l.min; // 33%が無理なら選べる最小の％
   return pick('2.5x') ?? list[0]?.[1] ?? l.min;
 }
@@ -749,17 +752,15 @@ function sessionHtml(s, filter, hand) {
 // 履歴で強調する側。対戦者本人が見ているときは自分、それ以外は1人目
 const mySeatIn = (s) => Math.max(0, S.you.role === 'player' ? s.names.indexOf(S.you.name) : 0);
 function detailHtml(s, h) {
-  const r = h.result;
-  const runs = runsOf(r);
-  const madeBy = runs.map(madeIn);
-  const made = new Set(madeBy.flatMap((m) => [...m]));
-  const player = (i) => `<div class="dh"><div class="dn"><b>${esc(s.names[i])}</b> <span class="tag">${h.button === i ? 'SB / D' : 'BB'}</span></div>
-    <div class="dc">${h.holes[i].map((c) => card(c, made.has(c))).join('')}<div>${signed(r.net[i])}${r.handNames ? `<br><small>${r.handNames[i]}</small>` : ''}${r.mucked === i ? '<br><small>（Muck）</small>' : ''}</div></div></div>`;
-  return `<div class="dtop"><h3>TABLE ${h.table + 1}　#${h.no}<small>Pot ${bb(r.pot)}　Rake ${bb(r.rake)}</small></h3>
-    <div class="dhs">${player(0)}${player(1)}</div>
-    ${h.board2 ? `<div class="twice"><div class="board">${boardCards(h, madeBy)}</div><div class="rls">${runLabels(runs, s.names)}</div></div>`
-    : `<div class="board">${h.board.map((c) => card(c, madeBy[0]?.has(c))).join('') || '<span class="dim">ボードなし</span>'}</div>`}</div>
-    <div class="dlog" tabindex="0" aria-label="アクション履歴" data-id="${s.id}:${h.table}:${h.no}">${detailLogHtml(h.actions, h, s.names, mySeatIn(s))}</div>`;
+  return `<div class="dlog" tabindex="0" aria-label="アクション履歴" data-id="${s.id}:${h.table}:${h.no}">${detailLogHtml(h.actions, h, s.names, mySeatIn(s))}${resultHtml(h.result, s.names, mySeatIn(s))}</div>`;
+}
+/** ハンド履歴の最後に出す結果。損益と役名、Twiceなら各回の勝者、レーキ */
+function resultHtml(r, names, me) {
+  const row = (who, value, note, cls = '') => `<div class="drow res ${cls}"><u>${who}</u><span>${value}</span><small>${note}</small></div>`;
+  const players = [0, 1].map((i) => row(esc(names[i]), signed(r.net[i]), `${r.handNames?.[i] ?? ''}${r.mucked === i ? '（Muck）' : ''}`, i === me ? 'me' : ''));
+  const runs = (r.runs ?? []).map((run, i) => row(`${i + 1}回目`, run.winner === null ? 'チョップ' : esc(names[run.winner]), run.handNames[run.winner ?? 0]));
+  return `<section class="dsec"><div class="dst"><span class="st">RESULT</span><span class="sp">Rake ${bb(r.rake)}</span></div>
+    <div class="drows">${players.join('')}${runs.join('')}</div></section>`;
 }
 
 // ---- アクションの送信 ----
@@ -848,18 +849,19 @@ document.addEventListener('click', (e) => {
 });
 
 // ---- 設定メニュー ----
-function showSteps() {
-  $('#steps').innerHTML = STEPS.map((s) => `<button data-step="${s}" aria-pressed="${s === step}">${s}</button>`).join('');
-}
-$('#steps').addEventListener('click', (e) => {
-  const v = e.target.closest('button')?.dataset.step;
-  if (!v) return;
-  step = Number(v);
-  localStorage.setItem(key('step'), v);
-  showSteps();
-  $(`#steps [data-step="${v}"]`).focus();
+const stepInput = $('#step');
+stepInput.value = step;
+stepInput.addEventListener('change', () => {
+  const v = parseStep(stepInput.value);
+  if (v === null) toast('刻み幅は 0.01〜5 の数字で入力してください（小数は第2位まで）');
+  else {
+    step = v;
+    localStorage.setItem(key('step'), v);
+  }
+  stepInput.value = step; // 使えない値なら元に戻す
 });
-showSteps();
+stepInput.addEventListener('focus', () => stepInput.select());
+stepInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) stepInput.blur(); });
 function openMenu(open) {
   $('#menupop').hidden = !open;
   $('#menubtn').setAttribute('aria-expanded', open);

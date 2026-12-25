@@ -58,7 +58,7 @@ em { color: #fca5a5; font-style: normal; font-size: 14px; }
 #menubtn { width: 44px; height: 36px; padding: 0; display: grid; place-items: center; }
 #menupop { position: absolute; right: 0; top: 44px; padding: 14px 18px 18px; background: var(--panel); border: 1px solid #44536d; border-radius: 10px; box-shadow: 0 8px 24px #000a; white-space: nowrap; }
 .mrow { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .mrow > b { width: 116px; }
-#steps { display: flex; gap: 6px; } #steps button { width: 64px; } #steps [aria-pressed=true] { background: #dbe4f0; color: #0b1220; }
+#step { width: 96px; text-align: right; font-size: 18px; font-weight: 700; }
 #sound { display: flex; align-items: center; gap: 12px; }
 #volmute { width: 122px; } #vol { width: 170px; padding: 0; accent-color: #38bdf8; } #sound output { width: 66px; text-align: right; font-weight: 700; }
 #clock { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -106,9 +106,13 @@ em { color: #fca5a5; font-style: normal; font-size: 14px; }
 .seat.top .nm { align-self: start; }
 .plate .tag { position: absolute; left: 5px; top: 5px; }
 .stk { font-size: calc(27 * var(--u)); font-weight: 700; line-height: 1.35; }
-/* 考慮中のプレイヤー: 名前とスタックの枠を緑で塗り、光らせる */
-.act .plate, .act .nm span { background: #14532d; border-color: #4ade80; box-shadow: 0 0 0 2px #4ade80, 0 0 18px 4px #22c55ecc; animation: think 1.4s ease-in-out infinite alternate; }
-@keyframes think { to { box-shadow: 0 0 0 2px #4ade80, 0 0 6px 1px #22c55e66; } }
+/* 考慮中のプレイヤー: 名前とスタックを緑で塗って太い枠で囲み、光を明滅させる。待っている側は暗くする */
+.act .plate { background: #166534; border-color: #86efac; box-shadow: 0 0 0 5px #4ade80, 0 0 34px 10px #22c55e; animation: think 1.4s ease-in-out infinite alternate; }
+@keyframes think { to { box-shadow: 0 0 0 5px #4ade80, 0 0 16px 4px #22c55e99; } }
+.act .nm span { background: #14532d; border-color: #4ade80; box-shadow: 0 0 0 3px #4ade80; }
+.act .plate::after { content: "ACTION"; position: absolute; right: -8px; top: -15px; z-index: 3; padding: 1px 9px; border-radius: 99px; background: #fde047; color: #111; font-size: 14px; font-weight: 800; line-height: 1.4; }
+.felt:has(.seat.act) .seat:not(.act) :is(.plate, .nm) { filter: brightness(.5); }
+.less .mid { transform: scale(.74); opacity: .72; }
 .won .plate { border-color: #facc15; box-shadow: 0 0 14px #facc1588; }
 .folded > :not(.dealer) { filter: brightness(.45); }
 /* フォールド: カードをテーブル中央へ投げて消す */
@@ -181,7 +185,7 @@ em { color: #fca5a5; font-style: normal; font-size: 14px; }
 .open .turn, .open .main4 { display: none; }
 .open .betbox { display: grid; grid-template: 44px 60px / minmax(0, 1fr) 112px 150px; gap: 8px; }
 .sizes { grid-column: 1 / -1; display: flex; gap: 4px; }
-.sizes button { flex: 1; min-width: 0; padding: 7px 0 0; font-size: 15px; }
+.sizes button { flex: 1; min-width: 0; max-width: 78px; padding: 7px 0 0; font-size: 15px; }
 .amtbox { flex: none; position: relative; margin-right: 4px; } .amtbox span { position: absolute; right: 8px; bottom: 9px; color: var(--dim); pointer-events: none; }
 .amt { width: 118px; height: 44px; text-align: center; font-size: 26px; font-weight: 700; padding: 0 28px 0 4px; } .amt.bad { border-color: #f87171; }
 .adjust { display: flex; align-items: center; background: #1b2436; border-radius: 8px; overflow: hidden; }
@@ -226,13 +230,9 @@ kbd { font: 700 11px/1.35 "Segoe UI", sans-serif; padding: 0 4px; border-radius:
 .hhead, .sum { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-bottom: 1px solid var(--line); } .sum { gap: 28px; } .sum button { margin-left: -18px; }
 .hcols { display: grid; grid-template-columns: 1fr 480px; min-height: 0; flex: 1; }
 .hlist { overflow: auto; min-height: 0; }
-/* 詳細: 上（手札とボード）は固定し、アクションだけスクロールする */
+/* 詳細: ハンド履歴だけ。ストリートの見出しは、スクロールしても上に残る */
 .hdetail { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 16px; border-left: 1px solid var(--line); }
-.dtop { flex: none; } .dtop h3 { display: flex; justify-content: space-between; margin: 0 0 6px; } .dtop h3 small { font-size: 15px; font-weight: 400; }
-.dhs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.dn { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; } .dn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dn .tag { flex: none; }
-.dc { display: flex; gap: 4px; align-items: center; line-height: 1.25; } .dc > div { margin-left: 4px; }
-.dlog { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; background: #0b1120; border: 1px solid var(--line); border-radius: 8px; }
+.dlog { flex: 1; min-height: 0; overflow-y: auto; background: #0b1120; border: 1px solid var(--line); border-radius: 8px; }
 .dsec { padding: 0 12px 10px; }
 .dst { position: sticky; top: 0; display: flex; align-items: center; gap: 6px; min-height: 38px; padding: 6px 0 4px; background: #0b1120; border-bottom: 2px solid #64789b; }
 .dst .st { width: 70px; color: var(--text); font-size: 16px; } .dst .two { padding-left: 6px; } .dst .sp { margin-left: auto; }
@@ -244,7 +244,8 @@ kbd { font: 700 11px/1.35 "Segoe UI", sans-serif; padding: 0 4px; border-radius:
 .grid th { position: sticky; top: 0; background: #1a2438; text-align: left; font-size: 14px; color: var(--dim); }
 .grid th, .grid td { padding: 6px 7px; border-bottom: 1px solid #ffffff10; }
 tr[data-hand] { cursor: pointer; } tr[data-hand]:hover { background: #ffffff0c; } tr.sel { background: #0284c744 !important; }
-.hdetail { --ch: 76px; } .hdetail .board { margin: 8px 0 0; } .hdetail .twice { --full: 76px; --half: 52px; --u: 1px; display: flex; gap: 12px; margin-top: 8px; } .hdetail .twice .board { margin: 0; } .hdetail .rls { flex: 1; } .b2 { margin: 4px 0 0 calc(var(--from) * 39px); }
+.res { grid-template-columns: 96px auto 1fr; } .res small { font-size: 15px; color: #c5d0e0; }
+.b2 { margin: 4px 0 0 calc(var(--from) * 39px); }
 .pad { padding: 18px; }
 
 #toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: #991b1b; padding: 10px 20px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 60; }

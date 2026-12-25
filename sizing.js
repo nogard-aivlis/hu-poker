@@ -34,6 +34,21 @@ export function raiseTo(percent, { pot, current, toCall }) {
   return current + Math.round(((pot + toCall) * percent) / 100);
 }
 
+const PREFLOP_BB = [2.5, 10, 24]; // 2bet（RFI）、3bet、4bet。5bet以降はオールイン
+/** プリフロップで使うレイズ額（合計）。決まった額が最低額に届かなければ最低額 */
+export function preflopRaise(actions, { min, max }, bb) {
+  const raises = actions.filter((a) => a.street === 0 && a.type === 'raise').length;
+  const size = raises < PREFLOP_BB.length ? PREFLOP_BB[raises] * bb : max;
+  return Math.min(max, Math.max(min, size));
+}
+
+/** 刻み幅の入力（bb）。0.01〜5で、小数は第2位まで。使えない値なら null */
+export function parseStep(text) {
+  const s = String(text ?? '').normalize('NFKC').trim();
+  const n = Number(s);
+  return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(s) && n >= 0.01 && n <= 5 ? n : null;
+}
+
 /**
  * これからBetするとドンクベットになるか。
  * 前のストリートで最後にBet/Raiseした相手に対し、このストリートの最初のアクションでBetする場合。
